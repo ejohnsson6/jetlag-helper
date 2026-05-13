@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jet Lag: Hide &amp; Seek — Helper</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" />
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <aside id="sidebar">
+    <header>
+      <h1>Jet Lag Helper</h1>
+      <div class="session-row">
+        <label for="session">Session</label>
+        <input id="session" type="text" value="default" />
+        <button id="reload-btn" title="Reload session">↻</button>
+      </div>
+    </header>
+
+    <section class="panel">
+      <h2>Ask a question</h2>
+      <div class="qtype-grid">
+        <button class="qbtn" data-type="radar">Radar</button>
+        <button class="qbtn" data-type="thermometer">Thermometer</button>
+        <button class="qbtn" data-type="matching">Matching / Region</button>
+        <button class="qbtn" data-type="marker">Pin / Note</button>
+      </div>
+      <div id="instructions" class="instructions">
+        Pick a question type above. Each one filters the map by greying out
+        impossible areas — the lit-up region is where the hider could be.
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Active constraints <span id="count-badge">0</span></h2>
+      <ul id="constraint-list"></ul>
+      <button id="clear-all" class="danger">Clear all</button>
+    </section>
+
+    <section class="panel">
+      <h2>Map — Central &amp; Northern Italy <span id="domain-status" class="meta">loading…</span></h2>
+      <label class="toggle">
+        <input type="checkbox" id="toggle-regions" />
+        Region outlines
+      </label>
+      <label class="toggle">
+        <input type="checkbox" id="toggle-stations" />
+        Train stations
+      </label>
+      <label class="toggle">
+        <input type="checkbox" id="toggle-routes" />
+        Train routes <span class="meta">(~16 MB)</span>
+      </label>
+      <p class="meta" style="margin-top:8px">
+        Data © OpenStreetMap contributors (ODbL 1.0), via
+        <a href="https://git.nubo.sh/hulthe/jetlag-maps" target="_blank" rel="noopener">hulthe/jetlag-maps</a>.
+      </p>
+    </section>
+
+    <section class="panel small">
+      <details>
+        <summary>How each question works</summary>
+        <p><b>Radar</b> — Pick a center on the map, give a radius. Hider answers yes/no.
+        Yes keeps the inside of the circle; no keeps the outside.</p>
+        <p><b>Thermometer</b> — Click your start point, then your end point.
+        If the hider says "hotter" the candidate area is the half-plane closer
+        to the end point (the perpendicular bisector of start→end cuts the map).</p>
+        <p><b>Matching / Region</b> — Draw any polygon. Pick "inside" or
+        "outside" to keep that region.</p>
+        <p><b>Pin / Note</b> — Just a labeled marker — handy for landmarks or
+        spotted clues.</p>
+      </details>
+    </section>
+  </aside>
+
+  <main id="map"></main>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+  <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
