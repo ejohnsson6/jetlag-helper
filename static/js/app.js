@@ -39,6 +39,20 @@ const WORLD = turf.polygon([[
 let DOMAIN = null;        // turf Feature<Polygon|MultiPolygon>
 let DOMAIN_BBOX = null;   // [minLng, minLat, maxLng, maxLat]
 
+// Region name → turf Feature, used for "same region" / "specific region"
+// matching questions. Populated lazily by ensureRegionsLoaded().
+let REGIONS = null;
+let regionsPromise = null;
+
+// Precomputed unions and adjacency map for "coastal / border / adjacent"
+// matching questions. Each is loaded lazily on first use.
+let COASTAL_UNION = null;     // turf Feature
+let BORDER_UNION = null;      // turf Feature
+let ADJACENCY = null;         // Object<regionName, string[]>
+let coastalPromise = null;
+let borderPromise = null;
+let adjacencyPromise = null;
+
 function uid() {
   return Math.random().toString(36).slice(2, 10);
 }
@@ -139,7 +153,134 @@ function allowedRegion(c) {
     if (c.answer === "inside") return poly;
     return turf.difference(WORLD, poly);
   }
+  if (c.type === "same-region" || c.type === "specific-region") {
+    const feat = REGIONS?.get(c.region);
+    if (!feat) return WORLD;  // region data still loading; treat as no info
+    if (c.answer === "yes") return feat;
+    return turf.difference(WORLD, feat);
+  }
+  if (c.type === "coastal") {
+    if (!COASTAL_UNION) return WORLD;
+    if (c.answer === "yes") return COASTAL_UNION;
+    return turf.difference(WORLD, COASTAL_UNION);
+  }
+  if (c.type === "border") {
+    if (!BORDER_UNION) return WORLD;
+    if (c.answer === "yes") return BORDER_UNION;
+    return turf.difference(WORLD, BORDER_UNION);
+  }
+  if (c.type === "adjacent") {
+    // c.seekerRegion is the region the seeker clicked into. "yes" means
+    // the hider's region borders ours (so candidate = neighbors). "no"
+    // means hider is neither in our region nor in any neighbor.
+    if (!REGIONS || !ADJACENCY) return WORLD;
+    const neighbors = ADJACENCY[c.seekerRegion] || [];
+    const include = c.answer === "yes"
+      ? neighbors  // adjacency only — not the seeker's own region
+      : null;
+    if (c.answer === "yes") {
+      let acc = null;
+      for (const name of include) {
+        const f = REGIONS.get(name);
+        if (!f) continue;
+        acc = acc ? turf.union(acc, f) : f;
+      }
+      return acc || WORLD;
+    } else {
+      // exclude seeker's region + neighbors
+      const excludeNames = [c.seekerRegion, ...neighbors];
+      let allowed = WORLD;
+      for (const name of excludeNames) {
+        const f = REGIONS.get(name);
+        if (!f) continue;
+        try { allowed = turf.difference(allowed, f) || allowed; } catch (e) {}
+      }
+      return allowed;
+    }
+  }
   return WORLD;
+}
+
+/* ---------- region lookups ---------- */
+
+async function ensureRegionsLoaded() {
+  if (REGIONS) return REGIONS;
+  if (regionsPromise) return regionsPromise;
+  regionsPromise = (async () => {
+    const map = new Map();
+    await Promise.all(REGION_FILES.map(async (f) => {
+      try {
+        const r = await fetch(`${MAP_BASE}/regions/${encodeURIComponent(f)}`);
+        const gj = await r.json();
+        for (const feat of gj.features || []) {
+          const name = feat.properties?.name || f.replace(/\.json$/, "");
+          map.set(name, turf.feature(feat.geometry, { name }));
+        }
+      } catch (e) {
+        console.warn("region load failed", f, e);
+      }
+    }));
+    REGIONS = map;
+    return REGIONS;
+  })();
+  return regionsPromise;
+}
+
+function regionContaining(latlng) {
+  if (!REGIONS) return null;
+  const pt = turf.point([latlng[1], latlng[0]]);
+  for (const [name, feat] of REGIONS) {
+    try {
+      if (turf.booleanPointInPolygon(pt, feat)) return { name, feat };
+    } catch (e) { /* ignore odd geometries */ }
+  }
+  return null;
+}
+
+function sortedRegionNames() {
+  if (!REGIONS) return [];
+  return Array.from(REGIONS.keys()).sort((a, b) => a.localeCompare(b));
+}
+
+async function ensureCoastalLoaded() {
+  if (COASTAL_UNION) return COASTAL_UNION;
+  if (!coastalPromise) {
+    coastalPromise = fetch(`${MAP_BASE}/coastal-union.geojson`)
+      .then((r) => r.json())
+      .then((gj) => {
+        const feat = gj.features?.[0];
+        if (feat) COASTAL_UNION = turf.feature(feat.geometry);
+        return COASTAL_UNION;
+      })
+      .catch((e) => { console.warn("coastal load failed", e); return null; });
+  }
+  return coastalPromise;
+}
+
+async function ensureBorderLoaded() {
+  if (BORDER_UNION) return BORDER_UNION;
+  if (!borderPromise) {
+    borderPromise = fetch(`${MAP_BASE}/border-union.geojson`)
+      .then((r) => r.json())
+      .then((gj) => {
+        const feat = gj.features?.[0];
+        if (feat) BORDER_UNION = turf.feature(feat.geometry);
+        return BORDER_UNION;
+      })
+      .catch((e) => { console.warn("border load failed", e); return null; });
+  }
+  return borderPromise;
+}
+
+async function ensureAdjacencyLoaded() {
+  if (ADJACENCY) return ADJACENCY;
+  if (!adjacencyPromise) {
+    adjacencyPromise = fetch(`${MAP_BASE}/adjacency.json`)
+      .then((r) => r.json())
+      .then((j) => { ADJACENCY = j; return ADJACENCY; })
+      .catch((e) => { console.warn("adjacency load failed", e); return null; });
+  }
+  return adjacencyPromise;
 }
 
 /* ---------- rendering ---------- */
@@ -173,6 +314,52 @@ function renderShapes() {
         weight: 2,
         fillOpacity: 0.05,
       }).addTo(shapeLayer).bindTooltip(`Region — ${c.answer}`);
+    } else if (c.type === "same-region" || c.type === "specific-region") {
+      const feat = REGIONS?.get(c.region);
+      if (feat) {
+        L.geoJSON(feat, {
+          style: {
+            color: c.answer === "yes" ? "#4a7bd6" : "#d6764a",
+            weight: 2,
+            fillOpacity: 0.05,
+          },
+          interactive: false,
+        }).addTo(shapeLayer).bindTooltip(`${c.region} — ${c.answer === "yes" ? "is" : "is not"} the region`);
+      }
+    } else if (c.type === "coastal") {
+      if (COASTAL_UNION) {
+        L.geoJSON(COASTAL_UNION, {
+          style: { color: c.answer === "yes" ? "#4a7bd6" : "#d6764a", weight: 1.5, fillOpacity: 0.04 },
+          interactive: false,
+        }).addTo(shapeLayer).bindTooltip(`Coastal — ${c.answer}`);
+      }
+    } else if (c.type === "border") {
+      if (BORDER_UNION) {
+        L.geoJSON(BORDER_UNION, {
+          style: { color: c.answer === "yes" ? "#4a7bd6" : "#d6764a", weight: 1.5, fillOpacity: 0.04 },
+          interactive: false,
+        }).addTo(shapeLayer).bindTooltip(`Border — ${c.answer}`);
+      }
+    } else if (c.type === "adjacent") {
+      const own = REGIONS?.get(c.seekerRegion);
+      if (own) {
+        L.geoJSON(own, {
+          style: { color: "#9aa3ad", weight: 2, fillOpacity: 0.04, dashArray: "4 3" },
+          interactive: false,
+        }).addTo(shapeLayer).bindTooltip(`Your region: ${c.seekerRegion}`);
+      }
+      if (REGIONS && ADJACENCY) {
+        const neighbors = ADJACENCY[c.seekerRegion] || [];
+        const color = c.answer === "yes" ? "#4a7bd6" : "#d6764a";
+        for (const name of neighbors) {
+          const f = REGIONS.get(name);
+          if (!f) continue;
+          L.geoJSON(f, {
+            style: { color, weight: 1.5, fillOpacity: 0.04 },
+            interactive: false,
+          }).addTo(shapeLayer).bindTooltip(`${name} (neighbor of ${c.seekerRegion})`);
+        }
+      }
     } else if (c.type === "marker") {
       L.marker(c.pos).addTo(markerLayer).bindPopup(c.label || "Pin");
     }
@@ -267,7 +454,12 @@ function labelFor(c) {
   return {
     radar: "Radar",
     thermometer: "Thermometer",
-    matching: "Region",
+    matching: "Polygon",
+    "same-region": "Same region",
+    "specific-region": "In region",
+    coastal: "Coastal?",
+    border: "Border?",
+    adjacent: "Adjacent?",
     marker: "Pin",
   }[c.type] || c.type;
 }
@@ -276,6 +468,11 @@ function detailFor(c) {
   if (c.type === "radar") return `${c.radiusKm} km · ${c.answer}`;
   if (c.type === "thermometer") return `start → end · ${c.answer}`;
   if (c.type === "matching") return `${c.polygon.length} pts · ${c.answer}`;
+  if (c.type === "same-region") return `${c.region} · ${c.answer}`;
+  if (c.type === "specific-region") return `${c.region} · ${c.answer}`;
+  if (c.type === "coastal") return `${c.answer === "yes" ? "coastal" : "inland"}`;
+  if (c.type === "border") return `${c.answer === "yes" ? "borders abroad" : "interior"}`;
+  if (c.type === "adjacent") return `from ${c.seekerRegion} · ${c.answer}`;
   if (c.type === "marker") return c.label || "(no label)";
   return "";
 }
@@ -284,7 +481,25 @@ function focusOn(c) {
   if (c.type === "radar") map.setView(c.center, 8);
   else if (c.type === "thermometer") map.fitBounds([c.start, c.end], { padding: [50, 50] });
   else if (c.type === "matching") map.fitBounds(c.polygon, { padding: [50, 50] });
-  else if (c.type === "marker") map.setView(c.pos, 10);
+  else if (c.type === "same-region" || c.type === "specific-region") {
+    const feat = REGIONS?.get(c.region);
+    if (feat) {
+      const [minLng, minLat, maxLng, maxLat] = turf.bbox(feat);
+      map.fitBounds([[minLat, minLng], [maxLat, maxLng]], { padding: [40, 40] });
+    }
+  } else if (c.type === "coastal" && COASTAL_UNION) {
+    const [minLng, minLat, maxLng, maxLat] = turf.bbox(COASTAL_UNION);
+    map.fitBounds([[minLat, minLng], [maxLat, maxLng]], { padding: [40, 40] });
+  } else if (c.type === "border" && BORDER_UNION) {
+    const [minLng, minLat, maxLng, maxLat] = turf.bbox(BORDER_UNION);
+    map.fitBounds([[minLat, minLng], [maxLat, maxLng]], { padding: [40, 40] });
+  } else if (c.type === "adjacent") {
+    const feat = REGIONS?.get(c.seekerRegion);
+    if (feat) {
+      const [minLng, minLat, maxLng, maxLat] = turf.bbox(feat);
+      map.fitBounds([[minLat, minLng], [maxLat, maxLng]], { padding: [40, 40] });
+    }
+  } else if (c.type === "marker") map.setView(c.pos, 10);
 }
 
 function redraw() {
@@ -329,6 +544,22 @@ function activate(type, btn) {
     startPolygonDraw();
   } else if (type === "marker") {
     setInstructions("Click on the map to drop a pin.");
+  } else if (type === "same-region") {
+    setInstructions("Click anywhere on the map — we'll detect which region.");
+    ensureRegionsLoaded();
+  } else if (type === "specific-region") {
+    setInstructions("Pick a region from the dropdown.");
+    askSpecificRegion();
+  } else if (type === "coastal") {
+    setInstructions("Choose the hider's answer.");
+    askCoastal();
+  } else if (type === "border") {
+    setInstructions("Choose the hider's answer.");
+    askBorder();
+  } else if (type === "adjacent") {
+    setInstructions("Click on the map inside your region to anchor the question.");
+    ensureRegionsLoaded();
+    ensureAdjacencyLoaded();
   }
 }
 
@@ -411,7 +642,141 @@ async function handleMapClick(e) {
     constraints.push({ id: uid(), type: "marker", pos: ll, label: res.label || "" });
     cancelMode();
     redraw();
+  } else if (mode === "same-region") {
+    await ensureRegionsLoaded();
+    const hit = regionContaining(ll);
+    if (!hit) {
+      toast("That spot isn't inside any region in the dataset.");
+      return;
+    }
+    const res = await modal(`
+      <h3>Same region as you?</h3>
+      <p style="margin:0 0 8px;color:#9aa3ad;font-size:12px;">
+        You're in <b>${hit.name}</b>. Is the hider also in ${hit.name}?
+      </p>
+      <label>Hider's answer</label>
+      <select data-field="answer">
+        <option value="yes">Yes — same region</option>
+        <option value="no">No — different region</option>
+      </select>
+      <div class="row">
+        <button class="cancel">Cancel</button>
+        <button class="primary">Add</button>
+      </div>
+    `);
+    if (!res) { cancelMode(); return; }
+    constraints.push({ id: uid(), type: "same-region", region: hit.name, answer: res.answer });
+    cancelMode();
+    redraw();
+  } else if (mode === "adjacent") {
+    await Promise.all([ensureRegionsLoaded(), ensureAdjacencyLoaded()]);
+    const hit = regionContaining(ll);
+    if (!hit) {
+      toast("That spot isn't inside any region.");
+      return;
+    }
+    const neighbors = (ADJACENCY && ADJACENCY[hit.name]) || [];
+    const res = await modal(`
+      <h3>Adjacent to your region?</h3>
+      <p style="margin:0 0 8px;color:#9aa3ad;font-size:12px;">
+        You're in <b>${hit.name}</b>. Does the hider's region border ${hit.name}?<br>
+        Neighbors: ${neighbors.length ? neighbors.join(", ") : "(none)"}.
+      </p>
+      <label>Hider's answer</label>
+      <select data-field="answer">
+        <option value="yes">Yes — adjacent</option>
+        <option value="no">No — not adjacent (and not in ${hit.name})</option>
+      </select>
+      <div class="row">
+        <button class="cancel">Cancel</button>
+        <button class="primary">Add</button>
+      </div>
+    `);
+    if (!res) { cancelMode(); return; }
+    constraints.push({ id: uid(), type: "adjacent", seekerRegion: hit.name, answer: res.answer });
+    cancelMode();
+    redraw();
   }
+}
+
+async function askCoastal() {
+  await ensureCoastalLoaded();
+  if (!COASTAL_UNION) { toast("Coastal data didn't load"); cancelMode(); return; }
+  const res = await modal(`
+    <h3>Coastal region?</h3>
+    <p style="margin:0 0 8px;color:#9aa3ad;font-size:12px;">
+      Coastal regions in the dataset: Liguria, Tuscany, Lazio, Marche,
+      Abruzzo, Emilia-Romagna, Veneto, Friuli&nbsp;–&nbsp;Venezia Giulia.
+    </p>
+    <label>Hider's answer</label>
+    <select data-field="answer">
+      <option value="yes">Yes — coastal region</option>
+      <option value="no">No — landlocked region</option>
+    </select>
+    <div class="row">
+      <button class="cancel">Cancel</button>
+      <button class="primary">Add</button>
+    </div>
+  `);
+  if (!res) { cancelMode(); return; }
+  constraints.push({ id: uid(), type: "coastal", answer: res.answer });
+  cancelMode();
+  redraw();
+}
+
+async function askBorder() {
+  await ensureBorderLoaded();
+  if (!BORDER_UNION) { toast("Border data didn't load"); cancelMode(); return; }
+  const res = await modal(`
+    <h3>Border region?</h3>
+    <p style="margin:0 0 8px;color:#9aa3ad;font-size:12px;">
+      Regions touching another country: Aosta Valley, Piedmont, Lombardy,
+      Trentino&nbsp;–&nbsp;Alto Adige/Südtirol, Veneto,
+      Friuli&nbsp;–&nbsp;Venezia Giulia, Liguria.
+    </p>
+    <label>Hider's answer</label>
+    <select data-field="answer">
+      <option value="yes">Yes — borders another country</option>
+      <option value="no">No — interior region</option>
+    </select>
+    <div class="row">
+      <button class="cancel">Cancel</button>
+      <button class="primary">Add</button>
+    </div>
+  `);
+  if (!res) { cancelMode(); return; }
+  constraints.push({ id: uid(), type: "border", answer: res.answer });
+  cancelMode();
+  redraw();
+}
+
+async function askSpecificRegion() {
+  await ensureRegionsLoaded();
+  const names = sortedRegionNames();
+  if (names.length === 0) {
+    toast("Region data didn't load");
+    cancelMode();
+    return;
+  }
+  const options = names.map((n) => `<option value="${n}">${n}</option>`).join("");
+  const res = await modal(`
+    <h3>Are you in this region?</h3>
+    <label>Region</label>
+    <select data-field="region">${options}</select>
+    <label>Hider's answer</label>
+    <select data-field="answer">
+      <option value="yes">Yes — hider is in this region</option>
+      <option value="no">No — hider isn't in this region</option>
+    </select>
+    <div class="row">
+      <button class="cancel">Cancel</button>
+      <button class="primary">Add</button>
+    </div>
+  `);
+  if (!res) { cancelMode(); return; }
+  constraints.push({ id: uid(), type: "specific-region", region: res.region, answer: res.answer });
+  cancelMode();
+  redraw();
 }
 
 map.on("click", handleMapClick);
@@ -490,6 +855,19 @@ async function loadState() {
     } else {
       hasSavedView = false;
     }
+    // Preload whichever aux data saved constraints depend on so the very
+    // first paint already shows them correctly.
+    const needRegions = constraints.some((c) =>
+      c.type === "same-region" || c.type === "specific-region" || c.type === "adjacent");
+    const needCoastal = constraints.some((c) => c.type === "coastal");
+    const needBorder = constraints.some((c) => c.type === "border");
+    const needAdjacency = constraints.some((c) => c.type === "adjacent");
+    await Promise.all([
+      needRegions ? ensureRegionsLoaded() : null,
+      needCoastal ? ensureCoastalLoaded() : null,
+      needBorder ? ensureBorderLoaded() : null,
+      needAdjacency ? ensureAdjacencyLoaded() : null,
+    ].filter(Boolean));
     redraw();
     toast(`Loaded ${constraints.length} constraint(s)`);
   } catch (e) {

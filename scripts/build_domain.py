@@ -19,6 +19,9 @@ REGIONS_DIR = ITALY_DIR / "regions"
 DOMAIN_OUT = ITALY_DIR / "central-northern.json"
 STATIONS_OUT = ITALY_DIR / "stations-domain.geojson"
 ROUTES_OUT = ITALY_DIR / "routes-domain.geojson"
+ADJACENCY_OUT = ITALY_DIR / "adjacency.json"
+COASTAL_OUT = ITALY_DIR / "coastal-union.geojson"
+BORDER_OUT = ITALY_DIR / "border-union.geojson"
 
 INCLUDED = [
     "valle d'aosta.json", "piemonte.json", "lombardy.json", "liguria.json",
@@ -27,14 +30,37 @@ INCLUDED = [
     "san marino.json", "lazio.json", "abruzzo.json",
 ]
 
+# Classifications, keyed by filename to avoid the en-dash / ü Unicode in the
+# OSM-supplied "name" property.
+COASTAL_FILES = {
+    "liguria.json", "tuscany.json", "lazio.json", "marche.json",
+    "abruzzo.json", "emilia-romagna.json", "veneto.json",
+    "friuli-venezia giulia.json",
+}
+BORDER_FILES = {
+    "valle d'aosta.json", "piemonte.json", "lombardy.json",
+    "trentino-alto adige.json", "veneto.json",
+    "friuli-venezia giulia.json", "liguria.json",
+}
 
-def build_domain():
-    geoms = []
+
+def load_regions():
+    """Return {filename: (geom, region_name)} for every INCLUDED region."""
+    out = {}
     for name in INCLUDED:
         gj = json.loads((REGIONS_DIR / name).read_text(encoding="utf-8"))
-        for feat in gj.get("features", []):
-            geoms.append(shape(feat["geometry"]))
-        print(f"  + {name}")
+        feats = gj.get("features", [])
+        if not feats:
+            continue
+        geom = shape(feats[0]["geometry"])
+        region_name = feats[0].get("properties", {}).get("name") or name.replace(".json", "")
+        out[name] = (geom, region_name)
+        print(f"  + {name}  ({region_name})")
+    return out
+
+
+def build_domain(regions):
+    geoms = [g for g, _ in regions.values()]
     print(f"Unioning {len(geoms)} geometries…")
     merged = unary_union(geoms)
     DOMAIN_OUT.write_text(json.dumps({
@@ -46,8 +72,46 @@ def build_domain():
             "geometry": mapping(merged),
         }],
     }), encoding="utf-8")
-    print(f"Wrote {DOMAIN_OUT} ({DOMAIN_OUT.stat().st_size:,} bytes)")
+    print(f"Wrote {DOMAIN_OUT.name} ({DOMAIN_OUT.stat().st_size:,} bytes)")
     return merged
+
+
+def write_union(regions, files, label, out_path):
+    geoms = [regions[f][0] for f in files if f in regions]
+    if not geoms:
+        return
+    merged = unary_union(geoms)
+    out_path.write_text(json.dumps({
+        "type": "FeatureCollection",
+        "licence": "Data © OpenStreetMap contributors, ODbL 1.0",
+        "features": [{
+            "type": "Feature",
+            "properties": {"label": label},
+            "geometry": mapping(merged),
+        }],
+    }, ensure_ascii=False), encoding="utf-8")
+    print(f"  wrote {out_path.name}: {len(geoms)} regions "
+          f"({out_path.stat().st_size:,} bytes)")
+
+
+def write_adjacency(regions):
+    files = list(regions.keys())
+    adj = {}
+    for fa in files:
+        ga, na = regions[fa]
+        neighbors = []
+        for fb in files:
+            if fa == fb:
+                continue
+            gb, nb = regions[fb]
+            if ga.intersects(gb):
+                neighbors.append(nb)
+        adj[na] = sorted(neighbors)
+    ADJACENCY_OUT.write_text(
+        json.dumps(adj, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    print(f"  wrote {ADJACENCY_OUT.name}: {len(adj)} regions")
 
 
 def filter_features(src: Path, out: Path, domain_prepared, domain, label: str, *, clip: bool = False):
@@ -96,10 +160,14 @@ def filter_features(src: Path, out: Path, domain_prepared, domain, label: str, *
 
 
 def main() -> None:
-    domain = build_domain()
+    regions = load_regions()
+    domain = build_domain(regions)
     prepared = prep(domain)
     filter_features(ITALY_DIR / "export.geojson", STATIONS_OUT, prepared, domain, "stations")
     filter_features(ITALY_DIR / "train-routes.geojson", ROUTES_OUT, prepared, domain, "train routes", clip=True)
+    write_union(regions, COASTAL_FILES, "coastal", COASTAL_OUT)
+    write_union(regions, BORDER_FILES, "international border", BORDER_OUT)
+    write_adjacency(regions)
 
 
 if __name__ == "__main__":

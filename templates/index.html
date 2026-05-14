@@ -24,7 +24,12 @@
       <div class="qtype-grid">
         <button class="qbtn" data-type="radar">Radar</button>
         <button class="qbtn" data-type="thermometer">Thermometer</button>
-        <button class="qbtn" data-type="matching">Matching / Region</button>
+        <button class="qbtn" data-type="same-region">Same region?</button>
+        <button class="qbtn" data-type="specific-region">In region…?</button>
+        <button class="qbtn" data-type="adjacent">Adjacent?</button>
+        <button class="qbtn" data-type="coastal">Coastal?</button>
+        <button class="qbtn" data-type="border">Borders abroad?</button>
+        <button class="qbtn" data-type="matching">Custom polygon</button>
         <button class="qbtn" data-type="marker">Pin / Note</button>
       </div>
       <div id="instructions" class="instructions">
@@ -67,8 +72,23 @@
         <p><b>Thermometer</b> — Click your start point, then your end point.
         If the hider says "hotter" the candidate area is the half-plane closer
         to the end point (the perpendicular bisector of start→end cuts the map).</p>
-        <p><b>Matching / Region</b> — Draw any polygon. Pick "inside" or
-        "outside" to keep that region.</p>
+        <p><b>Same region?</b> — Click on the map; the app figures out which
+        of the 14 Italian regions your click is in and asks the hider whether
+        they're in the same region.</p>
+        <p><b>In region…?</b> — Pick any region from a dropdown and ask
+        whether the hider is inside it.</p>
+        <p><b>Adjacent?</b> — Click on the map to anchor in your region,
+        then ask if the hider's region borders yours. "No" excludes both
+        your region and all its neighbors.</p>
+        <p><b>Coastal?</b> — Ask whether the hider is in a region that
+        touches the sea (Liguria, Tuscany, Lazio, Marche, Abruzzo,
+        Emilia-Romagna, Veneto, Friuli – Venezia Giulia).</p>
+        <p><b>Borders abroad?</b> — Ask whether the hider is in a region
+        that touches another country (Aosta Valley, Piedmont, Lombardy,
+        Trentino, Veneto, Friuli, Liguria).</p>
+        <p><b>Custom polygon</b> — Free-draw a polygon for matching questions
+        the built-ins don't cover. Pick "inside" or "outside" to keep that
+        region.</p>
         <p><b>Pin / Note</b> — Just a labeled marker — handy for landmarks or
         spotted clues.</p>
       </details>
