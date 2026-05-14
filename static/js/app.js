@@ -1027,14 +1027,17 @@ async function loadRoutes() {
 
 function wireToggle(id, layer, loader) {
   const cb = document.getElementById(id);
-  cb.addEventListener("change", async () => {
+  const apply = async () => {
     if (cb.checked) {
       if (loader) await loader();
       layer.addTo(map);
     } else {
       map.removeLayer(layer);
     }
-  });
+  };
+  cb.addEventListener("change", apply);
+  // Honor the initial checked state from the HTML (e.g. routes default-on).
+  if (cb.checked) apply();
 }
 
 wireToggle("toggle-regions", regionsLayer, loadRegions);
