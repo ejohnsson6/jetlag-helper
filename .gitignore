@@ -7,9 +7,6 @@ venv/
 # Runtime session state
 data/
 
-# Large / generated map data — reproducible via scripts/build_domain.py
-# after downloading the upstream files from hulthe/jetlag-maps.
-static/maps/
 
 # IDE
 .idea/

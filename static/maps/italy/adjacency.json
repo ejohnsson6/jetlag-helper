@@ -1,0 +1,78 @@
+{
+  "Aosta Valley": [
+    "Piedmont"
+  ],
+  "Piedmont": [
+    "Aosta Valley",
+    "Emilia-Romagna",
+    "Liguria",
+    "Lombardy"
+  ],
+  "Lombardy": [
+    "Emilia-Romagna",
+    "Piedmont",
+    "Trentino – Alto Adige/Südtirol",
+    "Veneto"
+  ],
+  "Liguria": [
+    "Emilia-Romagna",
+    "Piedmont",
+    "Tuscany"
+  ],
+  "Trentino – Alto Adige/Südtirol": [
+    "Lombardy",
+    "Veneto"
+  ],
+  "Veneto": [
+    "Emilia-Romagna",
+    "Friuli – Venezia Giulia",
+    "Lombardy",
+    "Trentino – Alto Adige/Südtirol"
+  ],
+  "Friuli – Venezia Giulia": [
+    "Veneto"
+  ],
+  "Emilia-Romagna": [
+    "Liguria",
+    "Lombardy",
+    "Marche",
+    "Piedmont",
+    "San Marino",
+    "Tuscany",
+    "Veneto"
+  ],
+  "Tuscany": [
+    "Emilia-Romagna",
+    "Lazio",
+    "Liguria",
+    "Marche",
+    "Umbria"
+  ],
+  "Umbria": [
+    "Lazio",
+    "Marche",
+    "Tuscany"
+  ],
+  "Marche": [
+    "Abruzzo",
+    "Emilia-Romagna",
+    "Lazio",
+    "San Marino",
+    "Tuscany",
+    "Umbria"
+  ],
+  "San Marino": [
+    "Emilia-Romagna",
+    "Marche"
+  ],
+  "Lazio": [
+    "Abruzzo",
+    "Marche",
+    "Tuscany",
+    "Umbria"
+  ],
+  "Abruzzo": [
+    "Lazio",
+    "Marche"
+  ]
+}
